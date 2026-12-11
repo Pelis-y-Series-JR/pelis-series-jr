@@ -33,16 +33,35 @@ async function tx(mode, fn) {
 
 const wrap = (req) => new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
 
+// Avisos de cambios (para sincronizar con GitHub)
+const listeners = new Set();
+export function onDbChange(fn) { listeners.add(fn); }
+const changed = () => listeners.forEach((fn) => fn());
+
 export const db = {
+  /** Títulos visibles (sin los borrados) */
   async all() {
-    const items = await tx("readonly", (s) => wrap(s.getAll()));
+    const items = (await db.allRaw()).filter((i) => !i.deleted);
     return items.sort((a, b) => (b.addedAt || "").localeCompare(a.addedAt || ""));
   },
+  /** Todo, incluidas las marcas de borrado (las usa la sincronización) */
+  allRaw: () => tx("readonly", (s) => wrap(s.getAll())),
   get: (id) => tx("readonly", (s) => wrap(s.get(id))),
-  put: (item) => tx("readwrite", (s) => wrap(s.put({ ...item, updatedAt: new Date().toISOString() }))),
-  remove: (id) => tx("readwrite", (s) => wrap(s.delete(id))),
+  async put(item) {
+    const r = await tx("readwrite", (s) => wrap(s.put({ ...item, updatedAt: new Date().toISOString() })));
+    changed();
+    return r;
+  },
+  /** Guarda tal cual, sin cambiar la fecha (datos que llegan de la sincronización) */
+  putRaw: (item) => tx("readwrite", (s) => wrap(s.put(item))),
+  /** Borra dejando una marca, para que el borrado llegue a los demás dispositivos */
+  async remove(id) {
+    await tx("readwrite", (s) => wrap(s.put({ id, deleted: true, updatedAt: new Date().toISOString() })));
+    changed();
+  },
   async replaceAll(items) {
-    return tx("readwrite", (s) => { s.clear(); items.forEach((i) => s.put(i)); });
+    await tx("readwrite", (s) => { s.clear(); items.forEach((i) => s.put(i)); });
+    changed();
   },
 };
 

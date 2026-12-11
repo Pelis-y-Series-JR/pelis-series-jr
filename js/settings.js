@@ -7,6 +7,9 @@ const DEFAULTS = {
   region: "ES",
   language: "es-ES",
   model: "claude-opus-5-5",
+  githubToken: "",
+  githubRepo: "Pelis-y-Series-JR/pelis-series-datos",
+  lastSync: "",
 };
 
 export function getSettings() {

@@ -1,4 +1,5 @@
-import { db, newId } from "./db.js";
+import { db, newId, onDbChange } from "./db.js";
+import { syncNow, syncConfigured } from "./sync.js";
 import { getSettings, saveSettings } from "./settings.js";
 import { prepareImage, identifyFromImage } from "./identify.js";
 import { search, details, IMG } from "./tmdb.js";
@@ -331,15 +332,25 @@ function openSettings() {
   $("#s-anthropic").value = s.anthropicKey;
   $("#s-tmdb").value = s.tmdbKey;
   $("#s-region").value = s.region;
+  $("#s-gh-token").value = s.githubToken;
+  $("#s-gh-repo").value = s.githubRepo;
+  showSyncStatus();
   $("#native-settings").hidden = !isNative;
   if (isNative) renderWatchStatus();
   $("#settings").showModal();
 }
 $("#settings").addEventListener("close", () => {
   if ($("#settings").returnValue !== "save") return;
-  saveSettings({ anthropicKey: $("#s-anthropic").value.trim(), tmdbKey: $("#s-tmdb").value.trim(), region: $("#s-region").value });
+  saveSettings({
+    anthropicKey: $("#s-anthropic").value.trim(),
+    tmdbKey: $("#s-tmdb").value.trim(),
+    region: $("#s-region").value,
+    githubToken: $("#s-gh-token").value.trim(),
+    githubRepo: $("#s-gh-repo").value.trim().replace(/^https?:\/\/github\.com\//, "").replace(/\/$/, ""),
+  });
   toast("Ajustes guardados");
   render();
+  runSync(true);
 });
 $("#btn-settings").onclick = openSettings;
 $("#link-settings").onclick = (e) => { e.preventDefault(); openSettings(); };
@@ -363,6 +374,36 @@ $("#import-input").onchange = async (e) => {
     toast("Copia importada");
   } catch (err) { toast("⚠️ " + err.message); }
   e.target.value = "";
+};
+
+// ---------- sincronización con GitHub ----------
+function showSyncStatus(msg) {
+  const s = getSettings();
+  $("#sync-status").textContent = msg || (!syncConfigured() ? "Sin configurar" : s.lastSync ? `Última: ${new Date(s.lastSync).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" })}` : "Aún no sincronizada");
+}
+
+async function runSync(verbose = false) {
+  if (!syncConfigured()) return;
+  try {
+    const r = await syncNow();
+    if (!r) return;
+    if (r.added || r.updated || r.removed) await refresh();
+    if (verbose || r.added || r.removed) toast(`☁️ Sincronizado: ${r.total} títulos${r.added ? ` · ${r.added} nuevos` : ""}${r.removed ? ` · ${r.removed} borrados` : ""}`);
+    showSyncStatus();
+  } catch (e) {
+    showSyncStatus("⚠️ " + e.message);
+    if (verbose) toast("⚠️ " + e.message, 6000);
+  }
+}
+
+let syncTimer;
+onDbChange(() => { clearTimeout(syncTimer); syncTimer = setTimeout(() => runSync(false), 3000); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) runSync(false); });
+$("#btn-sync").onclick = async () => {
+  // Guarda primero lo escrito en los campos
+  saveSettings({ githubToken: $("#s-gh-token").value.trim(), githubRepo: $("#s-gh-repo").value.trim() });
+  showSyncStatus("Sincronizando…");
+  await runSync(true);
 };
 
 // ---------- eventos principales ----------
@@ -459,6 +500,7 @@ if ("serviceWorker" in navigator && !isNative) navigator.serviceWorker.register(
 await refresh();
 await recoverStuck();
 await refresh();
+runSync(false);
 if (isNative) {
   onPendingImage(consumeNativePending);
   await consumeNativePending();

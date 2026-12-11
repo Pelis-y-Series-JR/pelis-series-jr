@@ -48,6 +48,12 @@ se instalan encima sin perder datos. Código nativo en `android/app/src/main/jav
 Es una web estática sin compilación: Settings → Pages → *Deploy from a branch* → `main` / raíz.
 (GitHub Pages gratis requiere repositorio público; las claves NO están en el código, solo en tu móvil.)
 
+## Sincronizar entre dispositivos (GitHub como base de datos)
+
+La lista se puede guardar en un repositorio **privado** (por defecto `Pelis-y-Series-JR/pelis-series-datos`, archivo `lista.json`).
+En ⚙️ Ajustes de cada dispositivo se pone un *fine-grained token* con permiso **Contents: Read and write** solo sobre ese repositorio.
+Por cada título gana la versión modificada más reciente; los borrados también se sincronizan. Las capturas no se suben.
+
 ## Estructura (para ir ampliando)
 
 ```
@@ -59,6 +65,7 @@ js/app.js             Interfaz: lista, filtros, ficha, ajustes
 js/identify.js        Reconocimiento de la captura con Claude (visión + búsqueda web)
 js/tmdb.js            Datos de TMDB: géneros, temporadas, plataformas
 js/db.js              Base de datos local (IndexedDB)
+js/sync.js            Sincronización con el repositorio privado de GitHub
 js/settings.js        Ajustes (claves, país)
 js/vendor/            SDK oficial de Anthropic empaquetado para el navegador
 ```

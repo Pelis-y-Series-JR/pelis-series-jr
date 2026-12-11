@@ -87,7 +87,16 @@
           <button type="button" id="btn-battery" class="btn small">🔋 Quitar ahorro de batería</button>
         </div>
       </div>
-      <p class="muted">Las claves y tu lista se guardan solo en este teléfono.</p>
+      <h3 class="sub">☁️ Sincronizar con GitHub</h3>
+      <label>Token de GitHub
+        <input id="s-gh-token" type="password" autocomplete="off" placeholder="github_pat_…" />
+      </label>
+      <label>Repositorio privado de datos
+        <input id="s-gh-repo" type="text" autocomplete="off" placeholder="Pelis-y-Series-JR/pelis-series-datos" />
+      </label>
+      <small class="muted">Tu lista se guarda en ese repositorio para tenerla igual en el móvil y en la web. Las capturas no se suben.</small>
+      <div class="row"><button type="button" id="btn-sync" class="btn small">🔄 Sincronizar ahora</button><span id="sync-status" class="muted"></span></div>
+      <p class="muted">Las claves se guardan solo en este dispositivo.</p>
       <div class="row">
         <button type="button" id="btn-export" class="btn">⬇️ Exportar copia</button>
         <label class="btn" for="import-input">⬆️ Importar copia</label>
