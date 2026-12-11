@@ -2,6 +2,7 @@ import { db, newId } from "./db.js";
 import { getSettings, saveSettings } from "./settings.js";
 import { prepareImage, identifyFromImage } from "./identify.js";
 import { search, details, IMG } from "./tmdb.js";
+import { isNative, takePendingImage, onPendingImage, deleteFromGallery, getWatcher, setWatcher } from "./native.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -96,8 +97,34 @@ function card(it) {
   </article>`;
 }
 
+// ---------- preguntas Sí / No ----------
+function ask(title, text, yes = "Sí", no = "No") {
+  const d = $("#ask");
+  d.innerHTML = `<div class="sheet"><h2>${esc(title)}</h2>${text ? `<p class="muted">${esc(text)}</p>` : ""}
+    <div class="row end"><button class="btn ghost" data-a="no">${esc(no)}</button><button class="btn primary" data-a="yes">${esc(yes)}</button></div></div>`;
+  return new Promise((resolve) => {
+    d.onclick = (e) => { const a = e.target.closest("[data-a]")?.dataset.a; if (a) { d.close(); resolve(a === "yes"); } };
+    d.oncancel = () => resolve(false);
+    d.showModal();
+  });
+}
+
+/** Tras guardar un título que vino de una captura de la galería, ofrece borrarla. */
+async function offerDeleteScreenshot(item) {
+  if (!isNative || !item.sourceUri) return;
+  const yes = await ask("¿Borrar la captura de la galería?", `«${item.title}» ya está guardada en tu lista.`, "Sí, borrar", "No, dejarla");
+  if (yes) {
+    try {
+      const r = await deleteFromGallery(item.sourceUri);
+      toast(r.deleted ? "🗑️ Captura borrada de la galería" : "La captura no se ha borrado");
+    } catch (e) { toast("⚠️ " + e.message, 5000); }
+  }
+  delete item.sourceUri;
+  await db.put(item);
+}
+
 // ---------- añadir desde captura ----------
-async function addFromFile(file) {
+async function addFromFile(file, opts = {}) {
   const s = getSettings();
   if (!s.anthropicKey || !s.tmdbKey) { openSettings(); toast("Primero pon tus claves"); return; }
   const image = await prepareImage(file);
@@ -108,6 +135,7 @@ async function addFromFile(file) {
     screenshot: await thumbFromDataUrl(image.dataUrl),
     personal: { liked: null, seen: false, notes: "" },
   };
+  if (opts.sourceUri) item.sourceUri = opts.sourceUri;
   await db.put(item);
   await refresh();
   try {
@@ -123,6 +151,7 @@ async function addFromFile(file) {
     await db.put(item);
     await refresh();
     toast(`✅ ${item.title} (${typeLabel(item.type)})`);
+    await offerDeleteScreenshot(item);
   } catch (e) {
     console.error(e);
     item.status = "error";
@@ -288,6 +317,7 @@ function openPicker(item, query, isNew = false) {
       await refresh();
       openDetail(item.id);
       toast(isNew ? `Añadido: ${item.title}` : `Cambiado a: ${item.title}`);
+      await offerDeleteScreenshot(item);
     } catch (err) { toast("⚠️ " + err.message); }
   };
   $("#pk-q").onkeydown = (e) => { if (e.key === "Enter") run(); };
@@ -301,6 +331,8 @@ function openSettings() {
   $("#s-anthropic").value = s.anthropicKey;
   $("#s-tmdb").value = s.tmdbKey;
   $("#s-region").value = s.region;
+  $("#native-settings").hidden = !isNative;
+  if (isNative) getWatcher().then((w) => ($("#s-watch").checked = !!w.enabled));
   $("#settings").showModal();
 }
 $("#settings").addEventListener("close", () => {
@@ -362,6 +394,31 @@ async function consumeShared() {
   }
 }
 
+// App Android: capturas que llegan desde el aviso o desde "Compartir"
+async function consumeNativePending() {
+  try {
+    const p = await takePendingImage();
+    if (p) addFromFile(p.blob, { sourceUri: p.uri });
+  } catch (e) { toast("⚠️ " + e.message, 5000); }
+}
+
+async function nativeFirstRun() {
+  const w = await getWatcher();
+  if (w.asked) return;
+  if (await ask("¿Te aviso cuando hagas una captura?", "Cada vez que hagas una captura de pantalla te preguntaré si quieres añadirla a PelisJR. Android te pedirá permiso para ver tus fotos y enviarte avisos.")) {
+    const r = await setWatcher(true);
+    toast(r.enabled ? "✅ Aviso de capturas activado" : "⚠️ " + (r.reason || "No se ha podido activar"), 5000);
+  } else {
+    await setWatcher(false);
+  }
+}
+
+$("#s-watch").onchange = async (e) => {
+  const r = await setWatcher(e.target.checked);
+  e.target.checked = !!r.enabled;
+  if (r.reason) toast("⚠️ " + r.reason, 5000);
+};
+
 // Elementos que se quedaron a medias (p. ej. si se cerró la app)
 async function recoverStuck() {
   for (const it of items) {
@@ -372,8 +429,14 @@ async function recoverStuck() {
   }
 }
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+if ("serviceWorker" in navigator && !isNative) navigator.serviceWorker.register("sw.js");
 await refresh();
 await recoverStuck();
 await refresh();
-consumeShared();
+if (isNative) {
+  onPendingImage(consumeNativePending);
+  await consumeNativePending();
+  nativeFirstRun();
+} else {
+  consumeShared();
+}

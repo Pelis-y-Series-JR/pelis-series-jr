@@ -1,0 +1,61 @@
+name: App Android (APK)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Preparar la web dentro de la app
+        run: |
+          npm ci
+          npm run build:www
+          npx cap sync android
+
+      - name: Compilar APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/pelisjr.keystore
+          else
+            echo "::warning::Falta el secreto ANDROID_KEYSTORE_BASE64: se firma con una clave temporal y las actualizaciones no se podrán instalar encima."
+          fi
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk ../PelisJR.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PelisJR-apk
+          path: PelisJR.apk
+
+      - name: Publicar descarga
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: PelisJR versión 1.0.${{ github.run_number }}
+          body: |
+            Descarga **PelisJR.apk** desde el móvil e instálalo encima de la versión anterior (no se pierden tus datos).
+          files: PelisJR.apk
+          make_latest: true

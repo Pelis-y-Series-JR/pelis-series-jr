@@ -1,0 +1,17 @@
+{
+  "name": "pelis-series-jr",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pelis y Series JR: identifica series y películas desde capturas",
+  "scripts": {
+    "build:www": "node scripts/build-www.mjs",
+    "sync": "npm run build:www && npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.1.1",
+    "@capacitor/core": "9.1.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.1.1"
+  }
+}

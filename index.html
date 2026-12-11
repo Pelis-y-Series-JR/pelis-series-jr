@@ -59,6 +59,7 @@
 
   <dialog id="detail"></dialog>
   <dialog id="picker"></dialog>
+  <dialog id="ask"></dialog>
 
   <dialog id="settings">
     <form method="dialog" class="sheet">
@@ -77,6 +78,9 @@
           <option value="US">Estados Unidos</option><option value="GB">Reino Unido</option><option value="FR">Francia</option>
         </select>
       </label>
+      <div id="native-settings" hidden>
+        <label class="check"><input id="s-watch" type="checkbox" /> Avisarme cuando haga una captura de pantalla</label>
+      </div>
       <p class="muted">Las claves y tu lista se guardan solo en este teléfono.</p>
       <div class="row">
         <button type="button" id="btn-export" class="btn">⬇️ Exportar copia</button>

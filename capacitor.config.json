@@ -1,0 +1,6 @@
+{
+  "appId": "com.pelisyseriesjr.app",
+  "appName": "PelisJR",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}
