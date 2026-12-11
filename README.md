@@ -25,7 +25,19 @@ Todo se guarda **en tu teléfono** (no hay servidor). Puedes exportar/importar u
 | Anthropic | https://console.anthropic.com → API Keys (hay que añadir saldo) | Unos céntimos por captura |
 | TMDB | https://www.themoviedb.org → crear cuenta → Ajustes → API | Gratis |
 
-## Instalar en Android
+## App Android (recomendada)
+
+La app Android hace lo mismo y además:
+- Al hacer una captura de pantalla avisa: **«¿Añadir esta captura a PelisJR?»** (Sí / No).
+- Cuando el título queda guardado pregunta **«¿Borrar la captura de la galería?»**.
+
+Descarga: https://github.com/Pelis-y-Series-JR/pelis-series-jr/releases/latest/download/PelisJR.apk
+
+Se compila sola con GitHub Actions (`.github/workflows/android.yml`) en cada cambio. La firma usa los
+secretos `ANDROID_KEYSTORE_BASE64` y `ANDROID_KEYSTORE_PASSWORD` del repositorio, así las actualizaciones
+se instalan encima sin perder datos. Código nativo en `android/app/src/main/java/com/pelisyseriesjr/app/`.
+
+## Instalar como app web
 
 1. Abre la web de la app en **Chrome**.
 2. Menú ⋮ → **Añadir a pantalla de inicio / Instalar app**.
