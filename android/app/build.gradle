@@ -29,9 +29,9 @@ android {
     signingConfigs {
         pelisjr {
             storeFile pelisKeystore
-            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
             keyAlias "pelisjr"
-            keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: ""
         }
     }
     buildTypes {
