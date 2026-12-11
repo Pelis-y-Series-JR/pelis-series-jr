@@ -32,3 +32,7 @@ export async function getWatcher() {
 export async function setWatcher(enabled) {
   return Pelis ? Pelis.setWatcher({ enabled }) : { enabled: false };
 }
+
+export const testPrompt = () => Pelis?.testPrompt();
+export const openAppSettings = () => Pelis?.openAppSettings();
+export const requestBatteryUnrestricted = () => Pelis?.requestBatteryUnrestricted();

@@ -2,7 +2,7 @@ import { db, newId } from "./db.js";
 import { getSettings, saveSettings } from "./settings.js";
 import { prepareImage, identifyFromImage } from "./identify.js";
 import { search, details, IMG } from "./tmdb.js";
-import { isNative, takePendingImage, onPendingImage, deleteFromGallery, getWatcher, setWatcher } from "./native.js";
+import { isNative, takePendingImage, onPendingImage, deleteFromGallery, getWatcher, setWatcher, testPrompt, openAppSettings, requestBatteryUnrestricted } from "./native.js";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -332,7 +332,7 @@ function openSettings() {
   $("#s-tmdb").value = s.tmdbKey;
   $("#s-region").value = s.region;
   $("#native-settings").hidden = !isNative;
-  if (isNative) getWatcher().then((w) => ($("#s-watch").checked = !!w.enabled));
+  if (isNative) renderWatchStatus();
   $("#settings").showModal();
 }
 $("#settings").addEventListener("close", () => {
@@ -404,20 +404,46 @@ async function consumeNativePending() {
 
 async function nativeFirstRun() {
   const w = await getWatcher();
-  if (w.asked) return;
+  if (w.asked) {
+    if (!w.enabled || !w.photoPermission || !w.notifications) {
+      if (await ask("El aviso de capturas no está funcionando", "Falta activar algo. ¿Lo revisamos ahora en Ajustes?", "Revisar", "Ahora no")) openSettings();
+    }
+    return;
+  }
   if (await ask("¿Te aviso cuando hagas una captura?", "Cada vez que hagas una captura de pantalla te preguntaré si quieres añadirla a PelisJR. Android te pedirá permiso para ver tus fotos y enviarte avisos.")) {
     const r = await setWatcher(true);
-    toast(r.enabled ? "✅ Aviso de capturas activado" : "⚠️ " + (r.reason || "No se ha podido activar"), 5000);
+    toast(r.enabled ? "✅ Aviso de capturas activado. Haz una captura para probarlo." : "⚠️ " + (r.reason || "No se ha podido activar"), 6000);
+    if (!r.enabled) openSettings();
   } else {
     await setWatcher(false);
   }
 }
 
+async function renderWatchStatus() {
+  const w = await getWatcher();
+  $("#s-watch").checked = !!w.enabled;
+  const line = (ok, okText, badText) => `<li>${ok ? "✅" : "❌"} ${ok ? okText : badText}</li>`;
+  $("#watch-status").innerHTML =
+    line(w.enabled, "Aviso activado", "Aviso desactivado: marca la casilla de arriba") +
+    line(w.photoPermission, "Permiso de fotos", w.partialPhotos ? "Fotos solo seleccionadas: pon «Permitir todo» en Permisos de Android" : "Falta el permiso de fotos: Permisos de Android → Fotos y vídeos → Permitir todo") +
+    line(w.notifications, "Notificaciones permitidas", "Notificaciones bloqueadas: Permisos de Android → Notificaciones") +
+    line(w.running, "Vigilando capturas ahora mismo", "No está vigilando todavía") +
+    line(w.batteryUnrestricted, "Sin ahorro de batería", "El ahorro de batería puede pararlo: pulsa «Quitar ahorro de batería»") +
+    (w.lastEvent ? `<li class="muted">ℹ️ ${esc(w.lastEvent)}</li>` : "") +
+    `<li class="muted">${esc(w.maker || "")} · Android API ${esc(w.android || "?")}</li>`;
+}
+
 $("#s-watch").onchange = async (e) => {
   const r = await setWatcher(e.target.checked);
   e.target.checked = !!r.enabled;
-  if (r.reason) toast("⚠️ " + r.reason, 5000);
+  if (r.reason) toast("⚠️ " + r.reason, 6000);
+  if (r.needsSettings) openAppSettings();
+  renderWatchStatus();
 };
+$("#btn-test-prompt").onclick = async () => { await testPrompt(); toast("Si no ves la notificación arriba, las notificaciones están bloqueadas", 4000); };
+$("#btn-app-settings").onclick = () => openAppSettings();
+$("#btn-battery").onclick = () => requestBatteryUnrestricted();
+document.addEventListener("visibilitychange", () => { if (isNative && !document.hidden && $("#settings").open) renderWatchStatus(); });
 
 // Elementos que se quedaron a medias (p. ej. si se cerró la app)
 async function recoverStuck() {

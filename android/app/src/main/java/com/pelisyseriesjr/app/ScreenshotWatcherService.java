@@ -36,8 +36,13 @@ public class ScreenshotWatcherService extends Service {
     static final int PROMPT_NOTIFICATION_ID = 2;
 
     private ContentObserver observer;
-    private long lastNotifiedId = -1;
-    private final long startedAtSec = System.currentTimeMillis() / 1000;
+    private final java.util.Set<Long> notifiedIds = new java.util.HashSet<>();
+    private final long startedAtSec = System.currentTimeMillis() / 1000 - 5;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    /** Diagnóstico visible en Ajustes */
+    static volatile boolean running = false;
+    static volatile String lastEvent = "";
 
     public static boolean isEnabled(Context c) {
         return c.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_ENABLED, false);
@@ -73,13 +78,22 @@ public class ScreenshotWatcherService extends Service {
             startForeground(WATCH_NOTIFICATION_ID, n);
         }
 
-        observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
+        observer = new ContentObserver(handler) {
             @Override
             public void onChange(boolean selfChange, Uri uri) {
                 checkLatestScreenshot();
+                // La captura a veces termina de guardarse un poco después
+                handler.postDelayed(ScreenshotWatcherService.this::checkLatestScreenshot, 1500);
             }
         };
         getContentResolver().registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer);
+        if (Build.VERSION.SDK_INT >= 29) {
+            for (String vol : MediaStore.getExternalVolumeNames(this)) {
+                getContentResolver().registerContentObserver(MediaStore.Images.Media.getContentUri(vol), true, observer);
+            }
+        }
+        running = true;
+        lastEvent = "Vigilando desde " + new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(new java.util.Date());
     }
 
     @Override
@@ -89,6 +103,7 @@ public class ScreenshotWatcherService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
         if (observer != null) getContentResolver().unregisterContentObserver(observer);
         super.onDestroy();
     }
@@ -125,22 +140,42 @@ public class ScreenshotWatcherService extends Service {
             proj = new String[] {MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.DATA, MediaStore.Images.Media.DATE_ADDED};
             selection = MediaStore.Images.Media.DATE_ADDED + " >= ?";
         }
-        long since = Math.max(startedAtSec, System.currentTimeMillis() / 1000 - 30);
+        long since = Math.max(startedAtSec, System.currentTimeMillis() / 1000 - 120);
         try (Cursor c = getContentResolver().query(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI, proj, selection,
                 new String[] {String.valueOf(since)}, MediaStore.Images.Media.DATE_ADDED + " DESC")) {
-            if (c == null || !c.moveToFirst()) return;
-            long id = c.getLong(0);
-            String name = c.getString(1);
-            String path = c.getString(2);
-            String hay = ((name == null ? "" : name) + " " + (path == null ? "" : path)).toLowerCase();
-            if (id == lastNotifiedId) return;
-            if (!(hay.contains("screenshot") || hay.contains("captura"))) return;
-            lastNotifiedId = id;
-            showPrompt(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id));
+            if (c == null) return;
+            int seen = 0;
+            while (c.moveToNext() && seen++ < 10) {
+                long id = c.getLong(0);
+                if (notifiedIds.contains(id)) continue;
+                String name = c.getString(1);
+                String path = c.getString(2);
+                String hay = ((name == null ? "" : name) + " " + (path == null ? "" : path)).toLowerCase(java.util.Locale.ROOT);
+                if (!(hay.contains("screenshot") || hay.contains("captur") || hay.contains("screen_shot") || hay.contains("pantallazo"))) continue;
+                notifiedIds.add(id);
+                lastEvent = "Última captura detectada: " + name;
+                showPrompt(ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id));
+                return;
+            }
         } catch (SecurityException e) {
-            // Sin permiso de fotos: no se puede vigilar
+            lastEvent = "Sin permiso para ver las fotos";
+        } catch (Exception e) {
+            lastEvent = "Error al buscar capturas: " + e.getMessage();
         }
+    }
+
+    static void showTestPrompt(Context c) {
+        createChannels(c);
+        Notification n = new NotificationCompat.Builder(c, CHANNEL_PROMPT)
+                .setSmallIcon(R.drawable.ic_stat_pelis)
+                .setContentTitle("¿Añadir esta captura a PelisJR?")
+                .setContentText("Esto es una prueba: así te avisaré cuando hagas una captura")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .build();
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm != null) nm.notify(PROMPT_NOTIFICATION_ID, n);
     }
 
     private void showPrompt(Uri uri) {

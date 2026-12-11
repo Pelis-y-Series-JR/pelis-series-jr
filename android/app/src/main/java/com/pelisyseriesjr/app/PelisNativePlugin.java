@@ -75,6 +75,17 @@ public class PelisNativePlugin extends Plugin {
     }
 
     @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        if (ScreenshotWatcherService.isEnabled(getContext()) && hasPhotoPermission() && !ScreenshotWatcherService.running) {
+            try {
+                ScreenshotWatcherService.start(getContext());
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    @Override
     protected void handleOnNewIntent(Intent intent) {
         super.handleOnNewIntent(intent);
         if (PendingStore.has()) notifyListeners("pendingImage", new JSObject());
@@ -194,8 +205,25 @@ public class PelisNativePlugin extends Plugin {
     @PluginMethod
     public void getWatcher(PluginCall call) {
         JSObject r = new JSObject();
-        r.put("enabled", ScreenshotWatcherService.isEnabled(getContext()));
+        android.content.Context ctx = getContext();
+        r.put("enabled", ScreenshotWatcherService.isEnabled(ctx));
         r.put("photoPermission", hasPhotoPermission());
+        r.put("partialPhotos", !hasPhotoPermission() && Build.VERSION.SDK_INT >= 34
+                && ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED);
+        androidx.core.app.NotificationManagerCompat nmc = androidx.core.app.NotificationManagerCompat.from(ctx);
+        boolean notif = nmc.areNotificationsEnabled();
+        android.app.NotificationManager nm = ctx.getSystemService(android.app.NotificationManager.class);
+        if (notif && nm != null) {
+            android.app.NotificationChannel ch = nm.getNotificationChannel(ScreenshotWatcherService.CHANNEL_PROMPT);
+            if (ch != null && ch.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) notif = false;
+        }
+        r.put("notifications", notif);
+        r.put("running", ScreenshotWatcherService.running);
+        r.put("lastEvent", ScreenshotWatcherService.lastEvent);
+        android.os.PowerManager pm = ctx.getSystemService(android.os.PowerManager.class);
+        r.put("batteryUnrestricted", pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName()));
+        r.put("android", Build.VERSION.SDK_INT);
+        r.put("maker", Build.MANUFACTURER);
         r.put("asked", getContext().getSharedPreferences(ScreenshotWatcherService.PREFS, 0).getBoolean("asked", false));
         call.resolve(r);
     }
@@ -214,14 +242,58 @@ public class PelisNativePlugin extends Plugin {
         }
         List<String> needed = new ArrayList<>();
         for (String p : requiredPermissions()) {
+            if (Build.VERSION.SDK_INT >= 34 && p.equals(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) && hasPhotoPermission()) continue;
             if (ContextCompat.checkSelfPermission(getContext(), p) != PackageManager.PERMISSION_GRANTED) needed.add(p);
         }
-        if (needed.isEmpty()) {
+        if (needed.isEmpty() || !hasPhotoPermission() && wasPermanentlyDenied(needed)) {
+            if (!hasPhotoPermission()) {
+                // Ya se denegó antes: hay que ir a los ajustes de Android
+                ScreenshotWatcherService.setEnabled(getContext(), false);
+                JSObject r = new JSObject();
+                r.put("enabled", false);
+                r.put("needsSettings", true);
+                r.put("reason", "Falta el permiso de fotos. Ábrelo en Ajustes de Android → Permisos → Fotos y vídeos → Permitir todo.");
+                call.resolve(r);
+                return;
+            }
             enableWatcher(call);
-        } else {
+            return;
+        }
+        {
             permsCall = call;
+            getContext().getSharedPreferences(ScreenshotWatcherService.PREFS, 0).edit().putBoolean("permsAsked", true).apply();
             permsLauncher.launch(needed.toArray(new String[0]));
         }
+    }
+
+    @PluginMethod
+    public void testPrompt(PluginCall call) {
+        ScreenshotWatcherService.showTestPrompt(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getContext().getPackageName()));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(i);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void requestBatteryUnrestricted(PluginCall call) {
+        try {
+            Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getContext().getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+        } catch (Exception e) {
+            Intent i = new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+        }
+        call.resolve();
     }
 
     private void onPermsResult(Map<String, Boolean> result) {
@@ -234,7 +306,8 @@ public class PelisNativePlugin extends Plugin {
             ScreenshotWatcherService.setEnabled(getContext(), false);
             JSObject r = new JSObject();
             r.put("enabled", false);
-            r.put("reason", "Sin permiso para ver tus fotos no puedo detectar las capturas.");
+            r.put("needsSettings", true);
+            r.put("reason", "Sin permiso para ver todas tus fotos no puedo detectar las capturas. Elige «Permitir todo».");
             call.resolve(r);
         }
     }
@@ -252,10 +325,21 @@ public class PelisNativePlugin extends Plugin {
         call.resolve(r);
     }
 
+    private boolean wasPermanentlyDenied(List<String> needed) {
+        // Si ya se preguntó y Android no va a volver a mostrar el diálogo
+        boolean askedBefore = getContext().getSharedPreferences(ScreenshotWatcherService.PREFS, 0).getBoolean("permsAsked", false);
+        if (!askedBefore) return false;
+        for (String p : needed) {
+            if (androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(getActivity(), p)) return false;
+        }
+        return true;
+    }
+
     private String[] requiredPermissions() {
         List<String> p = new ArrayList<>();
         if (Build.VERSION.SDK_INT >= 33) {
             p.add(Manifest.permission.READ_MEDIA_IMAGES);
+            if (Build.VERSION.SDK_INT >= 34) p.add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED);
             p.add(Manifest.permission.POST_NOTIFICATIONS);
         } else {
             p.add(Manifest.permission.READ_EXTERNAL_STORAGE);
