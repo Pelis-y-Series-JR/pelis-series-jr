@@ -1,6 +1,6 @@
 // Service worker: caché de la app (funciona sin conexión) y recepción de
 // imágenes compartidas desde Android ("Compartir" -> Pelis y Series JR).
-const CACHE = "pelisjr-v2";
+const CACHE = "pelisjr-v3";
 const SHARE_CACHE = "pelisjr-shared";
 const ASSETS = [
   "./",
@@ -15,6 +15,7 @@ const ASSETS = [
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
+  "./favicon.ico",
 ];
 
 self.addEventListener("install", (e) => {
