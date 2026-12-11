@@ -1,0 +1,379 @@
+import { db, newId } from "./db.js";
+import { getSettings, saveSettings } from "./settings.js";
+import { prepareImage, identifyFromImage } from "./identify.js";
+import { search, details, IMG } from "./tmdb.js";
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const filters = { text: "", type: "", genre: "", seen: "", liked: "", platform: "" };
+let items = [];
+
+// ---------- utilidades ----------
+function toast(msg, ms = 3000) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => (t.hidden = true), ms);
+}
+const poster = (p, size = "w342") => (p ? IMG + size + p : "icons/icon-192.png");
+const typeLabel = (t) => (t === "serie" ? "Serie" : t === "pelicula" ? "Película" : "¿?");
+const allPlatforms = (it) => {
+  const p = it.providers || {};
+  return [...(p.flatrate || []), ...(p.free || []), ...(p.ads || [])].map((x) => x.name);
+};
+function thumbFromDataUrl(dataUrl, max = 480) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = img.width * s; c.height = img.height * s;
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      resolve(c.toDataURL("image/jpeg", 0.7));
+    };
+    img.src = dataUrl;
+  });
+}
+
+// ---------- lista ----------
+async function refresh() {
+  items = await db.all();
+  render();
+}
+
+function matches(it) {
+  const f = filters;
+  if (f.type && it.type !== f.type) return false;
+  if (f.genre && !(it.genres || []).includes(f.genre)) return false;
+  if (f.seen === "si" && !it.personal?.seen) return false;
+  if (f.seen === "no" && it.personal?.seen) return false;
+  if (f.liked === "si" && it.personal?.liked !== true) return false;
+  if (f.liked === "no" && it.personal?.liked !== false) return false;
+  if (f.liked === "sin" && it.personal?.liked != null) return false;
+  if (f.platform && !allPlatforms(it).includes(f.platform)) return false;
+  if (f.text) {
+    const hay = [it.title, it.originalTitle, ...(it.genres || []), ...(it.cast || [])].join(" ").toLowerCase();
+    if (!hay.includes(f.text.toLowerCase())) return false;
+  }
+  return true;
+}
+
+function fillSelect(sel, values, firstLabel) {
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">${firstLabel}</option>` + values.map((v) => `<option>${esc(v)}</option>`).join("");
+  sel.value = values.includes(cur) ? cur : "";
+}
+
+function render() {
+  const genres = [...new Set(items.flatMap((i) => i.genres || []))].sort((a, b) => a.localeCompare(b, "es"));
+  const platforms = [...new Set(items.flatMap(allPlatforms))].sort((a, b) => a.localeCompare(b, "es"));
+  fillSelect($("#f-genre"), genres, "Todos los géneros");
+  fillSelect($("#f-platform"), platforms, "Todas las plataformas");
+
+  const shown = items.filter(matches);
+  $("#empty").hidden = items.length > 0;
+  $("#count").textContent = items.length ? `${shown.length} de ${items.length} títulos` : "";
+  $("#list").innerHTML = shown.map(card).join("");
+  const s = getSettings();
+  $("#setup-warning").hidden = !!(s.anthropicKey && s.tmdbKey);
+}
+
+function card(it) {
+  if (it.status === "identificando") {
+    return `<article class="card pending" data-id="${it.id}"><img src="${it.screenshot}" alt=""><div class="info"><div class="spinner"></div><div class="t">Identificando…</div></div></article>`;
+  }
+  if (it.status === "error") {
+    return `<article class="card pending" data-id="${it.id}"><img src="${it.screenshot || "icons/icon-192.png"}" alt=""><div class="info"><div class="t error">No identificado</div><div class="s">Toca para elegirlo a mano</div></div></article>`;
+  }
+  const p = it.personal || {};
+  const liked = p.liked === true ? "👍" : p.liked === false ? "👎" : "";
+  const extra = it.type === "serie" && it.numberOfSeasons ? ` · ${it.numberOfSeasons} temp.` : "";
+  return `<article class="card" data-id="${it.id}">
+    <div class="badges"><span class="badge">${typeLabel(it.type)}</span><span class="badge">${p.seen ? "✅ Vista" : "⏳"} ${liked}</span></div>
+    <img loading="lazy" src="${poster(it.poster)}" alt="">
+    <div class="info"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.year)}${extra} · ${esc((it.genres || []).slice(0, 2).join(", "))}</div></div>
+  </article>`;
+}
+
+// ---------- añadir desde captura ----------
+async function addFromFile(file) {
+  const s = getSettings();
+  if (!s.anthropicKey || !s.tmdbKey) { openSettings(); toast("Primero pon tus claves"); return; }
+  const image = await prepareImage(file);
+  const item = {
+    id: newId(),
+    addedAt: new Date().toISOString(),
+    status: "identificando",
+    screenshot: await thumbFromDataUrl(image.dataUrl),
+    personal: { liked: null, seen: false, notes: "" },
+  };
+  await db.put(item);
+  await refresh();
+  try {
+    const idf = await identifyFromImage(image);
+    item.identification = idf;
+    if (!idf.found) throw new Error(idf.reason || "No se ha reconocido el título");
+    const type = idf.type === "tv" ? "tv" : idf.type === "movie" ? "movie" : undefined;
+    let results = await search(idf.title, { type, year: idf.year });
+    if (!results.length && idf.original_title) results = await search(idf.original_title, { type, year: idf.year });
+    if (!results.length && idf.original_title) results = await search(idf.original_title, { type });
+    if (!results.length) throw new Error(`Claude cree que es «${idf.title}», pero no aparece en TMDB`);
+    Object.assign(item, await details(results[0].mediaType, results[0].id), { status: "ok" });
+    await db.put(item);
+    await refresh();
+    toast(`✅ ${item.title} (${typeLabel(item.type)})`);
+  } catch (e) {
+    console.error(e);
+    item.status = "error";
+    item.error = e.message;
+    await db.put(item);
+    await refresh();
+    toast("⚠️ " + e.message, 5000);
+  }
+}
+
+async function addFromQuery(q) {
+  if (!getSettings().tmdbKey) { openSettings(); toast("Primero pon tu clave de TMDB"); return; }
+  const item = { id: newId(), addedAt: new Date().toISOString(), status: "error", personal: { liked: null, seen: false, notes: "" } };
+  openPicker(item, q, true);
+}
+
+// ---------- ficha ----------
+function providersHtml(p) {
+  if (!p) return "";
+  const row = (label, arr) =>
+    arr?.length ? `<div><div class="muted">${label}</div><div class="prov-row">${arr.map((x) => `<span class="prov">${x.logo ? `<img src="${IMG}w92${x.logo}" alt="">` : ""}${esc(x.name)}</span>`).join("")}</div></div>` : "";
+  const html = row("Incluida en suscripción", p.flatrate) + row("Gratis", p.free) + row("Gratis con anuncios", p.ads) + row("Alquiler", p.rent) + row("Compra", p.buy);
+  return html || `<p class="muted">No está disponible en ninguna plataforma en ${esc(getSettings().region)} ahora mismo.</p>`;
+}
+
+function detailHtml(it) {
+  const p = it.personal || {};
+  if (it.status !== "ok") {
+    return `<div class="sheet">
+      ${it.screenshot ? `<img class="shot" src="${it.screenshot}" alt="">` : ""}
+      <h2>${it.status === "identificando" ? "Identificando…" : "No identificado"}</h2>
+      ${it.error ? `<p class="error">${esc(it.error)}</p>` : ""}
+      ${it.identification?.reason ? `<p class="muted">${esc(it.identification.reason)}</p>` : ""}
+      <div class="row"><button class="btn primary" data-act="pick">🔎 Buscar el título a mano</button></div>
+      <div class="row end"><button class="btn ghost" data-act="delete">🗑️ Eliminar</button><button class="btn" data-act="close">Cerrar</button></div>
+    </div>`;
+  }
+  const seasons = it.type === "serie" && it.seasons?.length
+    ? `<div class="section-title">Temporadas (${it.numberOfSeasons}) · ${it.numberOfEpisodes} capítulos</div>
+       <table><tr><th>Temporada</th><th>Capítulos</th><th>Estreno</th></tr>
+       ${it.seasons.map((s) => `<tr><td>${s.number}</td><td>${s.episodes ?? "?"}</td><td>${esc((s.airDate || "").slice(0, 4))}</td></tr>`).join("")}</table>
+       <p class="muted">${it.inProduction ? "Serie todavía en emisión" : "Serie finalizada"}${it.networks?.length ? " · " + esc(it.networks.join(", ")) : ""}</p>`
+    : it.runtime ? `<p class="muted">Duración: ${it.runtime} min${it.directors?.length ? ` · Dirección: ${esc(it.directors.join(", "))}` : ""}</p>` : "";
+  return `<div class="sheet">
+    <div class="hero">
+      <img src="${poster(it.poster)}" alt="">
+      <div>
+        <h2>${esc(it.title)}</h2>
+        ${it.originalTitle && it.originalTitle !== it.title ? `<div class="muted">${esc(it.originalTitle)}</div>` : ""}
+        <div class="tags"><span class="tag type">${typeLabel(it.type)}</span>${it.year ? `<span class="tag">${esc(it.year)}</span>` : ""}${it.tmdbRating ? `<span class="tag">⭐ ${it.tmdbRating}</span>` : ""}</div>
+        <div class="tags">${(it.genres || []).map((g) => `<span class="tag">${esc(g)}</span>`).join("")}</div>
+      </div>
+    </div>
+    <div class="section-title">Mi valoración</div>
+    <div class="toggle-group">
+      <button class="toggle good ${p.liked === true ? "on" : ""}" data-act="like">👍 Me gusta</button>
+      <button class="toggle bad ${p.liked === false ? "on" : ""}" data-act="dislike">👎 No me gusta</button>
+    </div>
+    <div class="toggle-group">
+      <button class="toggle good ${p.seen ? "on" : ""}" data-act="seen">✅ Vista</button>
+      <button class="toggle neutral ${!p.seen ? "on" : ""}" data-act="unseen">⏳ No vista</button>
+    </div>
+    <textarea id="notes" rows="2" placeholder="Mis notas…">${esc(p.notes)}</textarea>
+
+    <div class="section-title">Dónde verla (${esc(getSettings().region)})</div>
+    <div class="providers">${providersHtml(it.providers)}</div>
+    ${it.providers?.link ? `<a class="muted" href="${esc(it.providers.link)}" target="_blank" rel="noopener">Ver todas las opciones (JustWatch/TMDB)</a>` : ""}
+
+    <div class="section-title">De qué va</div>
+    <p>${esc(it.overview) || '<span class="muted">Sin sinopsis en español.</span>'}</p>
+    ${it.cast?.length ? `<p class="muted">Reparto: ${esc(it.cast.join(", "))}</p>` : ""}
+    ${seasons}
+
+    ${it.screenshot ? `<div class="section-title">Mi captura</div><img class="shot" src="${it.screenshot}" alt="">` : ""}
+    ${it.identification?.reason ? `<p class="muted">🤖 ${esc(it.identification.reason)}</p>` : ""}
+
+    <div class="row">
+      <button class="btn small" data-act="pick">🔄 No es este</button>
+      <button class="btn small" data-act="refresh">♻️ Actualizar datos</button>
+      <button class="btn small ghost" data-act="delete">🗑️ Eliminar</button>
+    </div>
+    <div class="row end"><button class="btn primary" data-act="close">Cerrar</button></div>
+  </div>`;
+}
+
+let current = null;
+async function openDetail(id) {
+  current = await db.get(id);
+  if (!current) return;
+  const d = $("#detail");
+  d.innerHTML = detailHtml(current);
+  if (!d.open) d.showModal();
+  d.scrollTop = 0;
+}
+
+async function saveNotes() {
+  const n = $("#notes");
+  if (current && n && n.value !== (current.personal?.notes || "")) {
+    current.personal = { ...current.personal, notes: n.value };
+    await db.put(current);
+  }
+}
+
+$("#detail").addEventListener("click", async (e) => {
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (!act || !current) return;
+  const p = (current.personal ||= { liked: null, seen: false, notes: "" });
+  await saveNotes();
+  switch (act) {
+    case "like": p.liked = p.liked === true ? null : true; break;
+    case "dislike": p.liked = p.liked === false ? null : false; break;
+    case "seen": p.seen = true; break;
+    case "unseen": p.seen = false; break;
+    case "close": $("#detail").close(); return;
+    case "delete":
+      if (confirm(`¿Eliminar «${current.title || "este elemento"}» de tu lista?`)) {
+        await db.remove(current.id); $("#detail").close(); await refresh();
+      }
+      return;
+    case "pick": openPicker(current, current.identification?.title || current.title || ""); return;
+    case "refresh":
+      try {
+        Object.assign(current, await details(current.mediaType, current.tmdbId));
+        toast("Datos actualizados");
+      } catch (err) { toast("⚠️ " + err.message); }
+      break;
+  }
+  await db.put(current);
+  await openDetail(current.id);
+  refresh();
+});
+$("#detail").addEventListener("close", async () => { await saveNotes(); refresh(); });
+
+// ---------- elegir título a mano ----------
+function openPicker(item, query, isNew = false) {
+  const d = $("#picker");
+  d.innerHTML = `<div class="sheet">
+    <h2>Elegir título</h2>
+    <div class="add-row"><input id="pk-q" type="search" value="${esc(query)}" placeholder="Título"><button class="btn" id="pk-go">Buscar</button></div>
+    <div class="pick-list" id="pk-list"></div>
+    <div class="row end"><button class="btn ghost" id="pk-close">Cancelar</button></div>
+  </div>`;
+  const run = async () => {
+    const q = $("#pk-q").value.trim();
+    if (!q) return;
+    $("#pk-list").innerHTML = `<div class="spinner"></div>`;
+    try {
+      const res = await search(q);
+      $("#pk-list").innerHTML = res.length
+        ? res.slice(0, 12).map((r) => `<button class="pick" data-mt="${r.mediaType}" data-id="${r.id}"><img src="${poster(r.poster, "w92")}" alt=""><span><b>${esc(r.title)}</b> <span class="muted">(${esc(r.year || "?")})</span><br><small>${r.mediaType === "tv" ? "Serie" : "Película"}${r.originalTitle !== r.title ? " · " + esc(r.originalTitle) : ""}</small></span></button>`).join("")
+        : `<p class="muted">Sin resultados.</p>`;
+    } catch (e) { $("#pk-list").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+  };
+  d.onclick = async (e) => {
+    if (e.target.id === "pk-close") return d.close();
+    if (e.target.id === "pk-go") return run();
+    const b = e.target.closest(".pick");
+    if (!b) return;
+    try {
+      Object.assign(item, await details(b.dataset.mt, Number(b.dataset.id)), { status: "ok", error: null });
+      await db.put(item);
+      d.close();
+      await refresh();
+      openDetail(item.id);
+      toast(isNew ? `Añadido: ${item.title}` : `Cambiado a: ${item.title}`);
+    } catch (err) { toast("⚠️ " + err.message); }
+  };
+  $("#pk-q").onkeydown = (e) => { if (e.key === "Enter") run(); };
+  if (!d.open) d.showModal();
+  if (query) run();
+}
+
+// ---------- ajustes ----------
+function openSettings() {
+  const s = getSettings();
+  $("#s-anthropic").value = s.anthropicKey;
+  $("#s-tmdb").value = s.tmdbKey;
+  $("#s-region").value = s.region;
+  $("#settings").showModal();
+}
+$("#settings").addEventListener("close", () => {
+  if ($("#settings").returnValue !== "save") return;
+  saveSettings({ anthropicKey: $("#s-anthropic").value.trim(), tmdbKey: $("#s-tmdb").value.trim(), region: $("#s-region").value });
+  toast("Ajustes guardados");
+  render();
+});
+$("#btn-settings").onclick = openSettings;
+$("#link-settings").onclick = (e) => { e.preventDefault(); openSettings(); };
+
+$("#btn-export").onclick = async () => {
+  const blob = new Blob([JSON.stringify({ app: "pelisjr", version: 1, exportedAt: new Date().toISOString(), items: await db.all() }, null, 1)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `pelis-series-jr-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+};
+$("#import-input").onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (!Array.isArray(data.items)) throw new Error("Archivo no válido");
+    if (!confirm(`Esto sustituirá tu lista por ${data.items.length} títulos de la copia. ¿Seguir?`)) return;
+    await db.replaceAll(data.items);
+    await refresh();
+    toast("Copia importada");
+  } catch (err) { toast("⚠️ " + err.message); }
+  e.target.value = "";
+};
+
+// ---------- eventos principales ----------
+$("#file-input").onchange = (e) => {
+  [...e.target.files].forEach(addFromFile);
+  e.target.value = "";
+};
+$("#btn-manual").onclick = () => { const q = $("#manual-query").value.trim(); if (q) { addFromQuery(q); $("#manual-query").value = ""; } };
+$("#manual-query").onkeydown = (e) => { if (e.key === "Enter") $("#btn-manual").click(); };
+$("#list").onclick = (e) => { const c = e.target.closest(".card"); if (c) openDetail(c.dataset.id); };
+$("#f-text").oninput = (e) => { filters.text = e.target.value; render(); };
+$("#f-type").onclick = (e) => {
+  const b = e.target.closest(".chip"); if (!b) return;
+  filters.type = b.dataset.v;
+  document.querySelectorAll("#f-type .chip").forEach((c) => c.classList.toggle("on", c === b));
+  render();
+};
+for (const k of ["genre", "seen", "liked", "platform"]) $("#f-" + k).onchange = (e) => { filters[k] = e.target.value; render(); };
+
+// Imágenes compartidas desde Android (menú Compartir)
+async function consumeShared() {
+  if (!new URLSearchParams(location.search).has("shared")) return;
+  history.replaceState(null, "", location.pathname);
+  const cache = await caches.open("pelisjr-shared");
+  for (const req of await cache.keys()) {
+    const blob = await (await cache.match(req)).blob();
+    await cache.delete(req);
+    addFromFile(blob);
+  }
+}
+
+// Elementos que se quedaron a medias (p. ej. si se cerró la app)
+async function recoverStuck() {
+  for (const it of items) {
+    if (it.status === "identificando" && Date.now() - new Date(it.addedAt).getTime() > 3 * 60 * 1000) {
+      it.status = "error"; it.error = "Se interrumpió la identificación. Búscalo a mano.";
+      await db.put(it);
+    }
+  }
+}
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+await refresh();
+await recoverStuck();
+await refresh();
+consumeShared();

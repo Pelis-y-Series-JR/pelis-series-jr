@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#14141f" />
+  <title>Pelis y Series JR</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>🎬 Pelis y Series JR</h1>
+    <button id="btn-settings" class="icon-btn" aria-label="Ajustes">⚙️</button>
+  </header>
+
+  <main>
+    <section class="add">
+      <label class="big-btn" for="file-input">📷 Subir captura de pantalla</label>
+      <input id="file-input" type="file" accept="image/*" multiple hidden />
+      <div class="add-row">
+        <input id="manual-query" type="search" placeholder="…o escribe un título" />
+        <button id="btn-manual" class="btn">Buscar</button>
+      </div>
+      <p id="setup-warning" class="warning" hidden>Antes de empezar, pon tus claves en <a href="#" id="link-settings">Ajustes</a>.</p>
+    </section>
+
+    <section class="filters">
+      <input id="f-text" type="search" placeholder="Buscar en mi lista" />
+      <div class="chips" id="f-type">
+        <button data-v="" class="chip on">Todo</button>
+        <button data-v="pelicula" class="chip">Películas</button>
+        <button data-v="serie" class="chip">Series</button>
+      </div>
+      <div class="chips">
+        <select id="f-genre"><option value="">Todos los géneros</option></select>
+        <select id="f-seen">
+          <option value="">Vistas y pendientes</option>
+          <option value="no">Pendientes de ver</option>
+          <option value="si">Ya vistas</option>
+        </select>
+        <select id="f-liked">
+          <option value="">Cualquier valoración</option>
+          <option value="si">👍 Me gustan</option>
+          <option value="no">👎 No me gustan</option>
+          <option value="sin">Sin valorar</option>
+        </select>
+        <select id="f-platform"><option value="">Todas las plataformas</option></select>
+      </div>
+      <p id="count" class="muted"></p>
+    </section>
+
+    <section id="list" class="grid"></section>
+    <p id="empty" class="empty" hidden>Aún no tienes nada guardado. Sube tu primera captura 👆</p>
+  </main>
+
+  <dialog id="detail"></dialog>
+  <dialog id="picker"></dialog>
+
+  <dialog id="settings">
+    <form method="dialog" class="sheet">
+      <h2>Ajustes</h2>
+      <label>Clave de Anthropic (Claude)
+        <input id="s-anthropic" type="password" autocomplete="off" placeholder="sk-ant-…" />
+      </label>
+      <small class="muted">Sirve para reconocer la captura. Se consigue en console.anthropic.com → API Keys.</small>
+      <label>Clave de TMDB
+        <input id="s-tmdb" type="password" autocomplete="off" placeholder="API Key o token de lectura" />
+      </label>
+      <small class="muted">Gratis en themoviedb.org → Ajustes → API. Da géneros, temporadas y plataformas.</small>
+      <label>País para las plataformas
+        <select id="s-region">
+          <option value="ES">España</option><option value="MX">México</option><option value="AR">Argentina</option>
+          <option value="US">Estados Unidos</option><option value="GB">Reino Unido</option><option value="FR">Francia</option>
+        </select>
+      </label>
+      <p class="muted">Las claves y tu lista se guardan solo en este teléfono.</p>
+      <div class="row">
+        <button type="button" id="btn-export" class="btn">⬇️ Exportar copia</button>
+        <label class="btn" for="import-input">⬆️ Importar copia</label>
+        <input id="import-input" type="file" accept="application/json" hidden />
+      </div>
+      <div class="row end">
+        <button value="cancel" class="btn ghost">Cancelar</button>
+        <button id="btn-save-settings" value="save" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

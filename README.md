@@ -1,0 +1,54 @@
+# 🎬 Pelis y Series JR
+
+App para el móvil (Android) que identifica series y películas a partir de una **captura de pantalla** (por ejemplo de Instagram) y las guarda en tu lista con:
+
+- Título, año, **película o serie** y **géneros** (drama, bélica, romántica, terror, ciencia ficción…)
+- Sinopsis y reparto
+- **Temporadas y capítulos por temporada** (series)
+- **Plataformas donde verla en España** (suscripción, gratis, alquiler, compra)
+- Tu valoración: 👍 me gusta / 👎 no me gusta, ✅ vista / ⏳ no vista, y notas
+- Filtros por tipo, género, plataforma, vista/pendiente y valoración
+
+## Cómo funciona
+
+1. Subes la captura (o la **compartes** desde la galería/Instagram con el botón *Compartir → PelisJR*).
+2. **Claude** (IA de Anthropic) mira la imagen y, si hace falta, busca en internet para averiguar el título.
+3. **TMDB** (themoviedb.org) da los datos fiables: géneros, temporadas, capítulos y plataformas (datos de JustWatch).
+4. Si se equivoca, en la ficha pulsas **«No es este»** y eliges el correcto.
+
+Todo se guarda **en tu teléfono** (no hay servidor). Puedes exportar/importar una copia desde Ajustes.
+
+## Claves necesarias (una sola vez, en ⚙️ Ajustes)
+
+| Clave | Dónde | Coste |
+|---|---|---|
+| Anthropic | https://console.anthropic.com → API Keys (hay que añadir saldo) | Unos céntimos por captura |
+| TMDB | https://www.themoviedb.org → crear cuenta → Ajustes → API | Gratis |
+
+## Instalar en Android
+
+1. Abre la web de la app en **Chrome**.
+2. Menú ⋮ → **Añadir a pantalla de inicio / Instalar app**.
+3. Ya aparece «PelisJR» en el menú *Compartir* de tus capturas.
+
+## Publicar (GitHub Pages)
+
+Es una web estática sin compilación: Settings → Pages → *Deploy from a branch* → `main` / raíz.
+(GitHub Pages gratis requiere repositorio público; las claves NO están en el código, solo en tu móvil.)
+
+## Estructura (para ir ampliando)
+
+```
+index.html            Pantalla principal
+styles.css            Estilos
+manifest.webmanifest  Instalación como app + recibir capturas compartidas
+sw.js                 Funcionamiento sin conexión y recepción de capturas
+js/app.js             Interfaz: lista, filtros, ficha, ajustes
+js/identify.js        Reconocimiento de la captura con Claude (visión + búsqueda web)
+js/tmdb.js            Datos de TMDB: géneros, temporadas, plataformas
+js/db.js              Base de datos local (IndexedDB)
+js/settings.js        Ajustes (claves, país)
+js/vendor/            SDK oficial de Anthropic empaquetado para el navegador
+```
+
+Cada título es un objeto JSON; para añadir campos nuevos (p. ej. «con quién la vi», puntuación 1–10, listas) basta con añadirlos en `personal` dentro de `js/app.js`.
