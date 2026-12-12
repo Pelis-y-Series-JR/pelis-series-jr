@@ -15,8 +15,12 @@ function toast(msg, ms = 3000) {
   const t = $("#toast");
   t.textContent = msg;
   t.hidden = false;
+  t.scrollTop = 0;
+  // Mensajes largos: más tiempo para leerlos (aprox. 60 ms por carácter)
+  ms = Math.max(ms, Math.min(msg.length * 60, 20000));
   clearTimeout(toast._t);
   toast._t = setTimeout(() => (t.hidden = true), ms);
+  t.onclick = () => { clearTimeout(toast._t); t.hidden = true; };
 }
 const poster = (p, size = "w342") => (p ? IMG + size + p : "icons/icon-192.png");
 const typeLabel = (t) => (t === "serie" ? "Serie" : t === "pelicula" ? "Película" : "¿?");
