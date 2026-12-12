@@ -1,6 +1,6 @@
 // Service worker: caché de la app (funciona sin conexión) y recepción de
 // imágenes compartidas desde Android ("Compartir" -> Pelis y Series JR).
-const CACHE = "pelisjr-v5";
+const CACHE = "pelisjr-v6";
 const SHARE_CACHE = "pelisjr-shared";
 const ASSETS = [
   "./",
