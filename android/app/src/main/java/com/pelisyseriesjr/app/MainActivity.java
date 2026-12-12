@@ -29,7 +29,11 @@ public class MainActivity extends BridgeActivity {
     /**
      * Android dibuja la app por detrás de la barra de estado (hora, wifi...) y de la
      * barra de navegación. Dejamos un hueco arriba y abajo del tamaño de esas barras
-     * para que el título y el contenido no queden tapados.
+     * para que el título y el contenido no queden tapados. Con el teclado abierto,
+     * el hueco de abajo es la altura del teclado.
+     * Importante: en capacitor.config.json, SystemBars.insetsHandling = "disable";
+     * si Capacitor también aplicara estos huecos, se sumarían dos veces y la web
+     * quedaría reducida a una franja al abrir el teclado.
      */
     private void keepContentBetweenSystemBars() {
         View content = findViewById(android.R.id.content);
