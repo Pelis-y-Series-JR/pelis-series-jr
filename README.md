@@ -12,7 +12,7 @@ App para el móvil (Android) que identifica series y películas a partir de una 
 ## Cómo funciona
 
 1. Subes la captura (o la **compartes** desde la galería/Instagram con el botón *Compartir → PelisJR*).
-2. **Claude** (IA de Anthropic) mira la imagen y, si hace falta, busca en internet para averiguar el título.
+2. **Gemini** (IA de Google, nivel gratuito) mira la imagen y, si hace falta, busca en Google para averiguar el título. Si no lo consigue o se acaba el cupo gratis del día, se abre la búsqueda por título para elegirlo a mano.
 3. **TMDB** (themoviedb.org) da los datos fiables: géneros, temporadas, capítulos y plataformas (datos de JustWatch).
 4. Si se equivoca, en la ficha pulsas **«No es este»** y eliges el correcto.
 
@@ -22,7 +22,7 @@ Todo se guarda **en tu teléfono** (no hay servidor). Puedes exportar/importar u
 
 | Clave | Dónde | Coste |
 |---|---|---|
-| Anthropic | https://console.anthropic.com → API Keys (hay que añadir saldo) | Unos céntimos por captura |
+| Google Gemini | https://aistudio.google.com → Get API key (opcional: sin ella se busca a mano) | Gratis (cupo diario) |
 | TMDB | https://www.themoviedb.org → crear cuenta → Ajustes → API | Gratis |
 
 ## App Android (recomendada)
@@ -62,12 +62,12 @@ styles.css            Estilos
 manifest.webmanifest  Instalación como app + recibir capturas compartidas
 sw.js                 Funcionamiento sin conexión y recepción de capturas
 js/app.js             Interfaz: lista, filtros, ficha, ajustes
-js/identify.js        Reconocimiento de la captura con Claude (visión + búsqueda web)
+js/identify.js        Reconocimiento de la captura con Gemini gratis (visión + búsqueda en Google)
 js/tmdb.js            Datos de TMDB: géneros, temporadas, plataformas
 js/db.js              Base de datos local (IndexedDB)
 js/sync.js            Sincronización con el repositorio privado de GitHub
 js/settings.js        Ajustes (claves, país)
-js/vendor/            SDK oficial de Anthropic empaquetado para el navegador
+js/vendor/            Capacitor empaquetado para el navegador
 ```
 
 Cada título es un objeto JSON; para añadir campos nuevos (p. ej. «con quién la vi», puntuación 1–10, listas) basta con añadirlos en `personal` dentro de `js/app.js`.
