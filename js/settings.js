@@ -1,12 +1,11 @@
 // Ajustes guardados solo en este teléfono (localStorage). Las claves nunca
-// salen del dispositivo salvo hacia Anthropic y TMDB.
+// salen del dispositivo salvo hacia Google (Gemini) y TMDB.
 const KEY = "pelisjr-settings";
 const DEFAULTS = {
-  anthropicKey: "",
+  geminiKey: "",
   tmdbKey: "",
   region: "ES",
   language: "es-ES",
-  model: "claude-opus-5-5",
   githubToken: "",
   githubRepo: "Pelis-y-Series-JR/pelis-series-datos",
   lastSync: "",

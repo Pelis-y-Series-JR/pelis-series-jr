@@ -1,7 +1,7 @@
 import { db, newId, onDbChange } from "./db.js";
 import { syncNow, syncConfigured } from "./sync.js";
 import { getSettings, saveSettings } from "./settings.js";
-import { prepareImage, identifyFromImage } from "./identify.js";
+import { prepareImage, identifyFromImage, QuotaError } from "./identify.js";
 import { search, details, IMG } from "./tmdb.js";
 import { isNative, takePendingImage, onPendingImage, deleteFromGallery, getWatcher, setWatcher, testPrompt, openAppSettings, requestBatteryUnrestricted } from "./native.js";
 
@@ -82,7 +82,7 @@ function render() {
   $("#count").textContent = items.length ? `${shown.length} de ${items.length} títulos` : "";
   $("#list").innerHTML = shown.map(card).join("");
   const s = getSettings();
-  $("#setup-warning").hidden = !!(s.anthropicKey && s.tmdbKey);
+  $("#setup-warning").hidden = !!(s.geminiKey && s.tmdbKey);
 }
 
 function card(it) {
@@ -131,7 +131,7 @@ async function offerDeleteScreenshot(item) {
 // ---------- añadir desde captura ----------
 async function addFromFile(file, opts = {}) {
   const s = getSettings();
-  if (!s.anthropicKey || !s.tmdbKey) { openSettings(); toast("Primero pon tus claves"); return; }
+  if (!s.tmdbKey) { openSettings(); toast("Primero pon tu clave de TMDB"); return; }
   const image = await prepareImage(file);
   const item = {
     id: newId(),
@@ -141,17 +141,27 @@ async function addFromFile(file, opts = {}) {
     personal: { liked: null, seen: false, notes: "" },
   };
   if (opts.sourceUri) item.sourceUri = opts.sourceUri;
+  if (!s.geminiKey) {
+    // Sin IA: se guarda la captura y se busca el título a mano
+    Object.assign(item, { status: "error", error: "Sin clave de Gemini: búscalo a mano." });
+    await db.put(item);
+    await refresh();
+    offerManualSearch(item, "");
+    return;
+  }
   await db.put(item);
   await refresh();
+  let guess = "";
   try {
     const idf = await identifyFromImage(image);
     item.identification = idf;
     if (!idf.found) throw new Error(idf.reason || "No se ha reconocido el título");
+    guess = idf.title || "";
     const type = idf.type === "tv" ? "tv" : idf.type === "movie" ? "movie" : undefined;
     let results = await search(idf.title, { type, year: idf.year });
     if (!results.length && idf.original_title) results = await search(idf.original_title, { type, year: idf.year });
     if (!results.length && idf.original_title) results = await search(idf.original_title, { type });
-    if (!results.length) throw new Error(`Claude cree que es «${idf.title}», pero no aparece en TMDB`);
+    if (!results.length) throw new Error(`Gemini cree que es «${idf.title}», pero no aparece en TMDB`);
     Object.assign(item, await details(results[0].mediaType, results[0].id), { status: "ok" });
     await db.put(item);
     await refresh();
@@ -163,8 +173,15 @@ async function addFromFile(file, opts = {}) {
     item.error = e.message;
     await db.put(item);
     await refresh();
-    toast("⚠️ " + e.message, 5000);
+    toast((e instanceof QuotaError ? "⏳ " : "⚠️ ") + e.message, 6000);
+    offerManualSearch(item, guess);
   }
+}
+
+/** Si la IA no lo ha conseguido, abre directamente la búsqueda por título. */
+function offerManualSearch(item, query) {
+  if ($("#picker").open || $("#detail").open || $("#settings").open || $("#ask").open) return;
+  openPicker(item, query, true);
 }
 
 async function addFromQuery(q) {
@@ -295,6 +312,7 @@ function openPicker(item, query, isNew = false) {
   const d = $("#picker");
   d.innerHTML = `<div class="sheet">
     <h2>Elegir título</h2>
+    ${item.screenshot && item.status !== "ok" ? `<img class="shot" src="${item.screenshot}" alt="" style="max-height:30vh;object-fit:contain">` : ""}
     <div class="add-row"><input id="pk-q" type="search" value="${esc(query)}" placeholder="Título"><button class="btn" id="pk-go">Buscar</button></div>
     <div class="pick-list" id="pk-list"></div>
     <div class="row end"><button class="btn ghost" id="pk-close">Cancelar</button></div>
@@ -328,12 +346,13 @@ function openPicker(item, query, isNew = false) {
   $("#pk-q").onkeydown = (e) => { if (e.key === "Enter") run(); };
   if (!d.open) d.showModal();
   if (query) run();
+  else $("#pk-q").focus();
 }
 
 // ---------- ajustes ----------
 function openSettings() {
   const s = getSettings();
-  $("#s-anthropic").value = s.anthropicKey;
+  $("#s-gemini").value = s.geminiKey;
   $("#s-tmdb").value = s.tmdbKey;
   $("#s-region").value = s.region;
   $("#s-gh-token").value = s.githubToken;
@@ -346,7 +365,7 @@ function openSettings() {
 $("#settings").addEventListener("close", () => {
   if ($("#settings").returnValue !== "save") return;
   saveSettings({
-    anthropicKey: $("#s-anthropic").value.trim(),
+    geminiKey: $("#s-gemini").value.trim(),
     tmdbKey: $("#s-tmdb").value.trim(),
     region: $("#s-region").value,
     githubToken: $("#s-gh-token").value.trim(),

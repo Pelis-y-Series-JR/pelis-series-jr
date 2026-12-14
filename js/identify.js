@@ -1,19 +1,31 @@
-// Identificación del título a partir de una captura de pantalla con Claude
-// (visión + búsqueda web). Devuelve título, año y si es película o serie;
-// los detalles completos se piden después a TMDB.
-import Anthropic from "./vendor/anthropic-sdk.js";
+// Identificación del título a partir de una captura de pantalla con Google
+// Gemini (visión + búsqueda en Google), usando el nivel GRATUITO de la API.
+// Devuelve título, año y si es película o serie; los detalles completos se
+// piden después a TMDB.
 import { getSettings } from "./settings.js";
 
+const API = "https://generativelanguage.googleapis.com/v1beta/models/";
+
+// Modelos gratuitos, en orden de preferencia. La búsqueda en Google solo es
+// gratis en la familia 2.5 (unas 500 consultas al día, compartidas entre ambos).
+// Si uno falla o agota su cupo diario se prueba el siguiente.
+const MODELS = [
+  { id: "gemini-2.5-flash", search: true },
+  { id: "gemini-2.5-flash-lite", search: true },
+  { id: "gemini-3.5-flash", search: false },
+];
+
+export class QuotaError extends Error {}
 const SYSTEM = `Eres un experto en cine y series. Recibes una captura de pantalla de un móvil Android (normalmente de Instagram, TikTok o similar) donde aparece una película o una serie, a menudo sin el título.
 
-Tu tarea: averiguar exactamente qué película o serie es. Fíjate en todo: texto en pantalla, nombre de la cuenta, descripción, hashtags, logotipos de plataformas, actores reconocibles, escenario y estilo. Si no estás seguro, usa la búsqueda web (por ejemplo, busca la frase o los actores que aparecen) para confirmarlo.
+Tu tarea: averiguar exactamente qué película o serie es. Fíjate en todo: texto en pantalla, nombre de la cuenta, descripción, hashtags, logotipos de plataformas, actores reconocibles, escenario y estilo. Si no estás seguro, usa la búsqueda en Google (por ejemplo, busca la frase o los actores que aparecen) para confirmarlo.
 
 Responde SOLO con un objeto JSON, sin texto antes ni después, con esta forma:
 {"found": true, "title": "título en España si existe", "original_title": "título original", "year": "AAAA", "type": "movie" o "tv", "confidence": "alta" | "media" | "baja", "reason": "una frase breve explicando cómo lo has identificado", "alternatives": [{"title": "...", "year": "AAAA", "type": "movie" o "tv"}]}
 
 Si no consigues identificarlo, responde {"found": false, "reason": "..."}.`;
 
-/** Reduce la imagen para ahorrar coste y tiempo (máx. 1568 px). */
+/** Reduce la imagen para ahorrar cupo y tiempo (máx. 1568 px). */
 export async function prepareImage(file, maxSide = 1568, quality = 0.85) {
   const bmp = await createImageBitmap(file);
   const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
@@ -32,47 +44,57 @@ function parseJson(text) {
   return JSON.parse(text.slice(start, end + 1));
 }
 
-export async function identifyFromImage(image, hint = "") {
-  const { anthropicKey, model } = getSettings();
-  if (!anthropicKey) throw new Error("Falta la clave de Anthropic (Ajustes).");
-  const client = new Anthropic({ apiKey: anthropicKey, dangerouslyAllowBrowser: true });
-
-  const messages = [
-    {
-      role: "user",
-      content: [
-        { type: "image", source: { type: "base64", media_type: image.mediaType, data: image.base64 } },
-        { type: "text", text: hint ? `¿Qué película o serie es? Pista del usuario: ${hint}` : "¿Qué película o serie es?" },
-      ],
-    },
-  ];
-
-  let response;
-  // La búsqueda web puede pausar el turno (pause_turn); se continúa hasta 3 veces.
-  for (let i = 0; i < 4; i++) {
-    response = await client.beta.messages.create({
-      model,
-      max_tokens: 16000,
-      system: SYSTEM,
-      thinking: { type: "adaptive" },
-      output_config: { effort: "medium" },
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      tools: [
-        {
-          type: "web_search_20260318",
-          name: "web_search",
-          max_uses: 5,
-          user_location: { type: "approximate", country: "ES", city: "Madrid", timezone: "Europe/Madrid" },
-        },
-      ],
-      messages,
-    });
-    if (response.stop_reason !== "pause_turn") break;
-    messages.push({ role: "assistant", content: response.content });
+async function callGemini(model, key, image, hint) {
+  const body = {
+    systemInstruction: { parts: [{ text: SYSTEM }] },
+    contents: [
+      {
+        role: "user",
+        parts: [
+          { inlineData: { mimeType: image.mediaType, data: image.base64 } },
+          { text: hint ? `¿Qué película o serie es? Pista del usuario: ${hint}` : "¿Qué película o serie es?" },
+        ],
+      },
+    ],
+  };
+  if (model.search) body.tools = [{ google_search: {} }];
+  const res = await fetch(`${API}${model.id}:generateContent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = data?.error?.message || "";
+    const err = new Error(`Gemini respondió ${res.status}: ${msg}`);
+    err.status = res.status;
+    err.badKey = /api key not valid|API_KEY_INVALID|permission denied|PERMISSION_DENIED/i.test(msg + (data?.error?.status || "")) && res.status !== 429;
+    throw err;
   }
-
-  if (response.stop_reason === "refusal") throw new Error("Claude no ha podido analizar esta imagen.");
-  const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
+  if (data.promptFeedback?.blockReason) throw new Error("Gemini no ha podido analizar esta imagen.");
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("\n");
+  if (!text) throw new Error("Gemini no ha devuelto respuesta.");
   return parseJson(text);
+}
+
+export async function identifyFromImage(image, hint = "") {
+  const { geminiKey } = getSettings();
+  if (!geminiKey) throw new Error("Falta la clave de Gemini (Ajustes).");
+  let last;
+  let allQuota = true;
+  for (const model of MODELS) {
+    try {
+      return await callGemini(model, geminiKey, image, hint);
+    } catch (e) {
+      console.warn(model.id, e);
+      if (e.badKey || e.status === 401 || e.status === 403) {
+        throw new Error("La clave de Gemini no es válida. Revísala en Ajustes.");
+      }
+      if (e.status !== 429) allQuota = false;
+      last = e;
+    }
+  }
+  if (allQuota) throw new QuotaError("Has llegado al límite gratis de Gemini por hoy (se renueva cada día). Búscalo a mano.");
+  throw last;
 }
