@@ -2,7 +2,7 @@ import { db, newId, onDbChange } from "./db.js";
 import { syncNow, syncConfigured } from "./sync.js";
 import { getSettings, saveSettings } from "./settings.js";
 import { prepareImage, identifyFromImage, QuotaError } from "./identify.js";
-import { search, details, IMG } from "./tmdb.js";
+import { search, findBest, details, IMG } from "./tmdb.js";
 import { isNative, takePendingImage, onPendingImage, deleteFromGallery, getWatcher, setWatcher, testPrompt, openAppSettings, requestBatteryUnrestricted } from "./native.js";
 
 const $ = (s) => document.querySelector(s);
@@ -155,13 +155,11 @@ async function addFromFile(file, opts = {}) {
   try {
     const idf = await identifyFromImage(image);
     item.identification = idf;
-    if (!idf.found) throw new Error(idf.reason || "No se ha reconocido el título");
-    guess = idf.title || "";
+    guess = idf.title || idf.original_title || idf.visible_text || "";
+    if (!idf.found && !idf.title) throw new Error(idf.reason || "No se ha reconocido el título");
     const type = idf.type === "tv" ? "tv" : idf.type === "movie" ? "movie" : undefined;
-    let results = await search(idf.title, { type, year: idf.year });
-    if (!results.length && idf.original_title) results = await search(idf.original_title, { type, year: idf.year });
-    if (!results.length && idf.original_title) results = await search(idf.original_title, { type });
-    if (!results.length) throw new Error(`Gemini cree que es «${idf.title}», pero no aparece en TMDB`);
+    const results = await findBest({ ...idf, title: idf.title || idf.visible_text, type });
+    if (!results.length) throw new Error(`Gemini cree que es «${guess}», pero no aparece en TMDB`);
     Object.assign(item, await details(results[0].mediaType, results[0].id), { status: "ok" });
     await db.put(item);
     await refresh();

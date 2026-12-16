@@ -87,3 +87,46 @@ export async function details(mediaType, id) {
     networks: (d.networks || []).map((n) => n.name),
   };
 }
+
+const norm = (s) =>
+  (s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+/**
+ * Busca en TMDB lo que ha dicho la IA sin fiarse a ciegas del tipo ni del año
+ * (a menudo confunde serie/película o falla el año en estrenos recientes).
+ * Junta resultados de varias búsquedas y los ordena por parecido.
+ */
+export async function findBest({ title, original_title, year, type }) {
+  const queries = [...new Set([title, original_title].filter(Boolean).map((q) => q.trim()))];
+  const wanted = queries.map(norm);
+  const seen = new Map();
+  let order = 0;
+  const add = (list) => {
+    for (const r of list) {
+      const k = r.mediaType + r.id;
+      if (!seen.has(k)) seen.set(k, { ...r, order: order++ });
+    }
+  };
+  for (const q of queries) {
+    if (type && year) add(await search(q, { type, year }).catch(() => []));
+    add(await search(q).catch(() => [])); // multi: películas y series, sin año
+  }
+  const y = parseInt(year, 10);
+  const score = (r) => {
+    let s = 0;
+    const names = [norm(r.title), norm(r.originalTitle)];
+    if (names.some((n) => wanted.includes(n))) s += 4;
+    else if (names.some((n) => n && wanted.some((w) => w && (n.includes(w) || w.includes(n))))) s += 1;
+    const ry = parseInt(r.year, 10);
+    if (y && ry) s += ry === y ? 3 : Math.abs(ry - y) === 1 ? 2 : 0;
+    else if (!ry) s -= 1; // fichas sin fecha suelen ser borradores
+    if (type && r.mediaType === type) s += 1;
+    return s;
+  };
+  return [...seen.values()].sort((a, b) => score(b) - score(a) || a.order - b.order);
+}
