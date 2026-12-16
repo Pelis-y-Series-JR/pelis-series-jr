@@ -16,14 +16,14 @@ const MODELS = [
 ];
 
 export class QuotaError extends Error {}
-const SYSTEM = `Eres un experto en cine y series. Recibes una captura de pantalla de un móvil Android (normalmente de Instagram, TikTok o similar) donde aparece una película o una serie, a menudo sin el título.
+const system = () => `Hoy es ${new Date().toISOString().slice(0, 10)}. Eres un experto en cine y series. Recibes una captura de pantalla de un móvil Android (normalmente de Instagram, TikTok o similar) donde aparece una película o una serie, a menudo sin el título.
 
-Tu tarea: averiguar exactamente qué película o serie es. Fíjate en todo: texto en pantalla, nombre de la cuenta, descripción, hashtags, logotipos de plataformas, actores reconocibles, escenario y estilo. Si no estás seguro, usa la búsqueda en Google (por ejemplo, busca la frase o los actores que aparecen) para confirmarlo.
+Tu tarea: averiguar exactamente qué película o serie es. Fíjate en todo: texto en pantalla, nombre de la cuenta, descripción, hashtags, logotipos de plataformas, actores reconocibles, escenario y estilo. Si no estás seguro, usa la búsqueda en Google (por ejemplo, busca la frase o los actores que aparecen) para confirmarlo. Ten en cuenta que puede ser un estreno muy reciente que no conoces: si en la imagen aparece un título escrito, búscalo en Google junto con la plataforma (Netflix, Prime Video, etc.) antes de descartarlo, y comprueba si es película o serie y su año.
 
 Responde SOLO con un objeto JSON, sin texto antes ni después, con esta forma:
-{"found": true, "title": "título en España si existe", "original_title": "título original", "year": "AAAA", "type": "movie" o "tv", "confidence": "alta" | "media" | "baja", "reason": "una frase breve explicando cómo lo has identificado", "alternatives": [{"title": "...", "year": "AAAA", "type": "movie" o "tv"}]}
+{"found": true, "title": "título en España si existe", "original_title": "título original", "year": "AAAA", "type": "movie" o "tv", "confidence": "alta" | "media" | "baja", "reason": "una frase breve explicando cómo lo has identificado", "visible_text": "título tal como aparece escrito en la imagen, si aparece", "alternatives": [{"title": "...", "year": "AAAA", "type": "movie" o "tv"}]}
 
-Si no consigues identificarlo, responde {"found": false, "reason": "..."}.`;
+Si no consigues identificarlo, responde {"found": false, "visible_text": "título escrito en la imagen si lo hay", "reason": "..."}.`;
 
 /** Reduce la imagen para ahorrar cupo y tiempo (máx. 1568 px). */
 export async function prepareImage(file, maxSide = 1568, quality = 0.85) {
@@ -46,7 +46,7 @@ function parseJson(text) {
 
 async function callGemini(model, key, image, hint) {
   const body = {
-    systemInstruction: { parts: [{ text: SYSTEM }] },
+    systemInstruction: { parts: [{ text: system() }] },
     contents: [
       {
         role: "user",
